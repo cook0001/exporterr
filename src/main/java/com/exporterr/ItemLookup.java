@@ -20,5 +20,10 @@ public interface ItemLookup
 
     int canonicalize(int itemId);
 
+    default boolean isPlaceholder(int rawItemId)
+    {
+        return false;
+    }
+
     ItemInfo lookup(int itemId);
 }

@@ -1,15 +1,20 @@
 package com.exporterr;
 
+import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import net.runelite.api.Client;
 import net.runelite.api.EquipmentInventorySlot;
 import net.runelite.api.GrandExchangeOfferState;
 import net.runelite.api.Item;
+import net.runelite.api.gameval.DBTableID;
 import net.runelite.api.gameval.ItemID;
+import net.runelite.api.gameval.VarPlayerID;
+import net.runelite.api.gameval.VarbitID;
 import net.runelite.client.game.ItemStack;
 import net.runelite.client.util.Filepath;
 import net.runelite.http.api.RuneLiteAPI;
@@ -31,7 +36,21 @@ public class ExpandedStreamsTest
             @Override
             public int canonicalize(int itemId)
             {
-                return itemId == 537 ? 536 : itemId;
+                if (itemId == 537)
+                {
+                    return 536;
+                }
+                if (itemId == 14032)
+                {
+                    return 4151;
+                }
+                return itemId;
+            }
+
+            @Override
+            public boolean isPlaceholder(int rawItemId)
+            {
+                return rawItemId == 14032;
             }
 
             @Override
@@ -217,5 +236,175 @@ public class ExpandedStreamsTest
         ExportProtocol.GeLimitsSnapshot loadedLimits = writer.readGeLimits("rsprofile.abc").orElseThrow();
         Assert.assertEquals(1, loadedLimits.getLimits().size());
         Assert.assertEquals(8_000, loadedLimits.getLimits().get(0).getRemainingLimit());
+    }
+
+    @Test
+    public void testBankPlaceholdersExcludedFromBankSnapshotAndNetWorth()
+    {
+        List<ExportProtocol.ContainersSnapshot> emitted = new ArrayList<>();
+        ContainerSnapshotTracker tracker = new ContainerSnapshotTracker(stubLookup(), (acct, snap) -> emitted.add(snap));
+
+        Item[] bank = new Item[] {
+            new Item(536, 10),
+            new Item(14032, 1) // Abyssal whip bank placeholder
+        };
+        tracker.updateContainer("acct1", "MainRSN", 444, ContainerSnapshotTracker.ContainerKind.BANK, bank, 1000L);
+        tracker.flushIfDirty("acct1", 1000L);
+
+        Assert.assertEquals(1, emitted.size());
+        ExportProtocol.ContainersSnapshot snap = emitted.get(0);
+        Assert.assertEquals(1, snap.getBank().size());
+        Assert.assertEquals(536, snap.getBank().get(0).getItemId());
+        Assert.assertEquals(38_000L, snap.getBankTotalWikiGp());
+    }
+
+    @Test
+    public void testSlayerDbTableResolutionRegularBossKonarAndClear()
+    {
+        Map<Integer, Integer> varps = new HashMap<>();
+        Map<Integer, Integer> varbits = new HashMap<>();
+        Client client = stubSlayerClient(varps, varbits);
+
+        // Regular Nieve task: Trolls (targetId=18)
+        varps.put(VarPlayerID.SLAYER_COUNT, 168);
+        varps.put(VarPlayerID.SLAYER_COUNT_ORIGINAL, 168);
+        varps.put(VarPlayerID.SLAYER_TARGET, 18);
+        varps.put(VarPlayerID.SLAYER_AREA, 0);
+        varbits.put(VarbitID.SLAYER_MASTER, 6);
+        varbits.put(VarbitID.SLAYER_POINTS, 48);
+        varbits.put(VarbitID.SLAYER_TASKS_COMPLETED, 8);
+
+        ExportProtocol.SlayerTaskState trolls = ActivitiesExporter.readSlayer(client, null);
+        Assert.assertEquals("Trolls", trolls.getTaskName());
+        Assert.assertNull(trolls.getTaskLocation());
+        Assert.assertEquals(18, trolls.getTargetId());
+        Assert.assertEquals(168, trolls.getRemainingCount());
+        Assert.assertEquals(168, trolls.getInitialAmount());
+        Assert.assertEquals(8, trolls.getStreak());
+
+        // Konar location-restricted task: Metal dragons (targetId=127, areaId=5)
+        varps.put(VarPlayerID.SLAYER_COUNT, 36);
+        varps.put(VarPlayerID.SLAYER_COUNT_ORIGINAL, 36);
+        varps.put(VarPlayerID.SLAYER_TARGET, 127);
+        varps.put(VarPlayerID.SLAYER_AREA, 5);
+        varbits.put(VarbitID.SLAYER_MASTER, 8);
+
+        ExportProtocol.SlayerTaskState konar = ActivitiesExporter.readSlayer(client, null);
+        Assert.assertEquals("Metal dragons", konar.getTaskName());
+        Assert.assertEquals("Catacombs of Kourend", konar.getTaskLocation());
+
+        // Boss task (targetId=98, bossId=12) with Krystilia streak & negative modifier
+        varps.put(VarPlayerID.SLAYER_COUNT, 20);
+        varps.put(VarPlayerID.SLAYER_COUNT_ORIGINAL, 25);
+        varps.put(VarPlayerID.SLAYER_TARGET, 98);
+        varps.put(VarPlayerID.SLAYER_AREA, 0);
+        varbits.put(VarbitID.SLAYER_TARGET_BOSSID, 12);
+        varbits.put(VarbitID.SLAYER_MASTER, 7);
+        varbits.put(VarbitID.SLAYER_WILDERNESS_TASKS_COMPLETED, 14);
+        varbits.put(VarbitID.SLAYER_MODIFIER_ID, 2);
+        varbits.put(VarbitID.SLAYER_MODIFIER_NEGATIVE, 1);
+        varbits.put(VarbitID.SLAYER_MODIFIER_VALUE, 5);
+
+        ExportProtocol.SlayerTaskState boss = ActivitiesExporter.readSlayer(client, null);
+        Assert.assertEquals("Vorkath", boss.getTaskName());
+        Assert.assertNull(boss.getTaskLocation());
+        Assert.assertEquals(20, boss.getInitialAmount());
+        Assert.assertEquals(14, boss.getStreak());
+
+        // Completed task clears name and location
+        varps.put(VarPlayerID.SLAYER_COUNT, 0);
+        ExportProtocol.SlayerTaskState done = ActivitiesExporter.readSlayer(client, null);
+        Assert.assertNull(done.getTaskName());
+        Assert.assertNull(done.getTaskLocation());
+        Assert.assertEquals(0, done.getRemainingCount());
+    }
+
+    @Test
+    public void testKaramjaDiaryRequiresValueTwoForEasyMedHard()
+    {
+        Map<Integer, Integer> varps = new HashMap<>();
+        Map<Integer, Integer> varbits = new HashMap<>();
+        Client client = stubSlayerClient(varps, varbits);
+
+        // Value 1 means in-progress for Karamja Easy/Med/Hard, not completed
+        varbits.put(VarbitID.ATJUN_EASY_DONE, 1);
+        varbits.put(VarbitID.ATJUN_MED_DONE, 1);
+        varbits.put(VarbitID.ATJUN_HARD_DONE, 1);
+        varbits.put(VarbitID.KARAMJA_DIARY_ELITE_COMPLETE, 0);
+
+        ExportProtocol.DiaryRegionProgress inProg = ProgressionExporter.readAllDiaries(client).stream()
+            .filter(d -> "Karamja".equals(d.getRegion()))
+            .findFirst()
+            .orElseThrow();
+        Assert.assertFalse(inProg.isEasy());
+        Assert.assertFalse(inProg.isMedium());
+        Assert.assertFalse(inProg.isHard());
+        Assert.assertFalse(inProg.isElite());
+
+        varbits.put(VarbitID.ATJUN_EASY_DONE, 2);
+        varbits.put(VarbitID.ATJUN_MED_DONE, 2);
+        varbits.put(VarbitID.ATJUN_HARD_DONE, 2);
+        varbits.put(VarbitID.KARAMJA_DIARY_ELITE_COMPLETE, 1);
+
+        ExportProtocol.DiaryRegionProgress done = ProgressionExporter.readAllDiaries(client).stream()
+            .filter(d -> "Karamja".equals(d.getRegion()))
+            .findFirst()
+            .orElseThrow();
+        Assert.assertTrue(done.isEasy());
+        Assert.assertTrue(done.isMedium());
+        Assert.assertTrue(done.isHard());
+        Assert.assertTrue(done.isElite());
+    }
+
+    private static Client stubSlayerClient(Map<Integer, Integer> varps, Map<Integer, Integer> varbits)
+    {
+        return (Client) Proxy.newProxyInstance(
+            Client.class.getClassLoader(),
+            new Class<?>[] { Client.class },
+            (proxy, method, args) ->
+            {
+                String name = method.getName();
+                if ("getVarpValue".equals(name))
+                {
+                    return varps.getOrDefault((Integer) args[0], 0);
+                }
+                if ("getVarbitValue".equals(name))
+                {
+                    return varbits.getOrDefault((Integer) args[0], 0);
+                }
+                if ("getDBRowsByValue".equals(name))
+                {
+                    int tableId = (Integer) args[0];
+                    int colId = (Integer) args[1];
+                    Object val = args[3];
+                    if (tableId == DBTableID.SlayerTask.ID && colId == DBTableID.SlayerTask.COL_ID)
+                    {
+                        if (Integer.valueOf(18).equals(val)) return List.of(1018);
+                        if (Integer.valueOf(127).equals(val)) return List.of(1127);
+                    }
+                    if (tableId == DBTableID.SlayerTaskSublist.ID && colId == DBTableID.SlayerTaskSublist.COL_TASK_SUBTABLE_ID)
+                    {
+                        if (Integer.valueOf(12).equals(val)) return List.of(2012);
+                    }
+                    if (tableId == DBTableID.SlayerArea.ID && colId == DBTableID.SlayerArea.COL_AREA_ID)
+                    {
+                        if (Integer.valueOf(5).equals(val)) return List.of(3005);
+                    }
+                    return List.of();
+                }
+                if ("getDBTableField".equals(name))
+                {
+                    int rowId = (Integer) args[0];
+                    int colId = (Integer) args[1];
+                    if (rowId == 1018 && colId == DBTableID.SlayerTask.COL_NAME_UPPERCASE) return new Object[] { "Trolls" };
+                    if (rowId == 1127 && colId == DBTableID.SlayerTask.COL_NAME_UPPERCASE) return new Object[] { "Metal dragons" };
+                    if (rowId == 2012 && colId == DBTableID.SlayerTaskSublist.COL_TASK) return new Object[] { 9012 };
+                    if (rowId == 9012 && colId == DBTableID.SlayerTask.COL_NAME_UPPERCASE) return new Object[] { "Vorkath" };
+                    if (rowId == 3005 && colId == DBTableID.SlayerArea.COL_AREA_NAME_IN_HELPER) return new Object[] { "Catacombs of Kourend" };
+                    return new Object[0];
+                }
+                return null;
+            }
+        );
     }
 }

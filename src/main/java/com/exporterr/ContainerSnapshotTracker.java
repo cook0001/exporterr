@@ -100,7 +100,7 @@ public class ContainerSnapshotTracker
             return;
         }
         AccountContainers state = byAccount.computeIfAbsent(accountKey, k -> new AccountContainers());
-        List<ExportProtocol.ContainerItemEntry> entries = convertItems(rawItems, kind == ContainerKind.EQUIPMENT);
+        List<ExportProtocol.ContainerItemEntry> entries = convertItems(rawItems, kind);
 
         switch (kind)
         {
@@ -184,8 +184,10 @@ public class ContainerSnapshotTracker
         snapshotSink.accept(accountKey, snapshot);
     }
 
-    private List<ExportProtocol.ContainerItemEntry> convertItems(Item[] rawItems, boolean isEquipment)
+    private List<ExportProtocol.ContainerItemEntry> convertItems(Item[] rawItems, ContainerKind kind)
     {
+        boolean isEquipment = kind == ContainerKind.EQUIPMENT;
+        boolean skipPlaceholders = kind == ContainerKind.BANK;
         List<ExportProtocol.ContainerItemEntry> list = new ArrayList<>();
         if (rawItems == null)
         {
@@ -199,6 +201,10 @@ public class ContainerSnapshotTracker
                 continue;
             }
             int rawId = item.getId();
+            if (skipPlaceholders && itemLookup.isPlaceholder(rawId))
+            {
+                continue;
+            }
             int canonicalId = itemLookup.canonicalize(rawId);
             int qty = item.getQuantity();
 

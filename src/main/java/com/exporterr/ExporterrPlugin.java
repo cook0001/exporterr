@@ -330,6 +330,17 @@ public class ExporterrPlugin extends Plugin
             }
 
             @Override
+            public boolean isPlaceholder(int rawItemId)
+            {
+                if (rawItemId <= 0)
+                {
+                    return false;
+                }
+                ItemComposition comp = itemManager.getItemComposition(rawItemId);
+                return comp != null && comp.getPlaceholderTemplateId() != -1;
+            }
+
+            @Override
             public ItemInfo lookup(int itemId)
             {
                 int canonical = itemManager.canonicalize(itemId);
@@ -830,8 +841,10 @@ public class ExporterrPlugin extends Plugin
     private static boolean isActivityVar(int varpId, int varbitId)
     {
         return varpId == VarPlayerID.SLAYER_COUNT
+            || varpId == VarPlayerID.SLAYER_COUNT_ORIGINAL
             || varpId == VarPlayerID.SLAYER_TARGET
             || varpId == VarPlayerID.SLAYER_AREA
+            || varpId == VarPlayerID.SLAYER_MORTIMER_TASKS_COMPLETED
             || varpId == VarPlayerID.BIRDHOUSE_TRANSMIT_A
             || varpId == VarPlayerID.BIRDHOUSE_TRANSMIT_B
             || varpId == VarPlayerID.BIRDHOUSE_TRANSMIT_C
@@ -839,6 +852,9 @@ public class ExporterrPlugin extends Plugin
             || varbitId == VarbitID.SLAYER_MASTER
             || varbitId == VarbitID.SLAYER_POINTS
             || varbitId == VarbitID.SLAYER_TASKS_COMPLETED
+            || varbitId == VarbitID.SLAYER_WILDERNESS_TASKS_COMPLETED
+            || varbitId == VarbitID.SLAYER_TARGET_BOSSID
+            || varbitId == VarbitID.SLAYER_MODIFIER_ID
             || varbitId == VarbitID.MISC_COFFERS
             || varbitId == VarbitID.MISC_APPROVAL
             || varbitId == VarbitID.TOG_COUNTDOWN;

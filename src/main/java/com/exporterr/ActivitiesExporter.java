@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import net.runelite.api.Client;
+import net.runelite.api.gameval.DBTableID;
 import net.runelite.api.gameval.VarPlayerID;
 import net.runelite.api.gameval.VarbitID;
 import net.runelite.client.config.ConfigManager;
@@ -19,6 +20,9 @@ public class ActivitiesExporter
     private static final String TIMETRACKING_GROUP = "timetracking";
     private static final long BIRDHOUSE_DURATION_MS = 50L * 60L * 1000L;
     private static final int MAX_KINGDOM_APPROVAL = 127;
+    private static final int BOSS_TASK_ID = 98;
+    private static final int KRYSTILIA_MASTER_ID = 7;
+    private static final int MORTIMER_MASTER_ID = 10;
 
     private static final String[] BIRDHOUSE_TIERS = {
         "Normal", "Oak", "Willow", "Teak", "Maple", "Mahogany", "Yew", "Magic", "Redwood"
@@ -87,27 +91,64 @@ public class ActivitiesExporter
         return snapshot;
     }
 
-    private static ExportProtocol.SlayerTaskState readSlayer(Client client, ConfigManager configManager)
+    static ExportProtocol.SlayerTaskState readSlayer(Client client, ConfigManager configManager)
     {
         int remaining = client.getVarpValue(VarPlayerID.SLAYER_COUNT);
         int original = client.getVarpValue(VarPlayerID.SLAYER_COUNT_ORIGINAL);
+        if (original > 0 && client.getVarbitValue(VarbitID.SLAYER_MODIFIER_ID) == 2)
+        {
+            boolean isNegative = client.getVarbitValue(VarbitID.SLAYER_MODIFIER_NEGATIVE) == 1;
+            int modifierValue = client.getVarbitValue(VarbitID.SLAYER_MODIFIER_VALUE);
+            original += isNegative ? -modifierValue : modifierValue;
+        }
         int targetId = client.getVarpValue(VarPlayerID.SLAYER_TARGET);
         int areaId = client.getVarpValue(VarPlayerID.SLAYER_AREA);
         int masterId = client.getVarbitValue(VarbitID.SLAYER_MASTER);
         int points = client.getVarbitValue(VarbitID.SLAYER_POINTS);
-        int streak = client.getVarbitValue(VarbitID.SLAYER_TASKS_COMPLETED);
-
-        String taskName = configManager.getRSProfileConfiguration(SlayerConfig.GROUP_NAME, SlayerConfig.TASK_NAME_KEY);
-        String taskLocation = configManager.getRSProfileConfiguration(SlayerConfig.GROUP_NAME, SlayerConfig.TASK_LOC_KEY);
-        Integer cfgInitial = parseInteger(configManager.getRSProfileConfiguration(SlayerConfig.GROUP_NAME, SlayerConfig.INIT_AMOUNT_KEY));
-        Integer cfgPoints = parseInteger(configManager.getRSProfileConfiguration(SlayerConfig.GROUP_NAME, SlayerConfig.POINTS_KEY));
-        Integer cfgStreak = parseInteger(configManager.getRSProfileConfiguration(SlayerConfig.GROUP_NAME, SlayerConfig.STREAK_KEY));
-
-        if (remaining <= 0)
+        int streak;
+        if (masterId == KRYSTILIA_MASTER_ID)
         {
-            taskName = null;
-            taskLocation = null;
+            streak = client.getVarbitValue(VarbitID.SLAYER_WILDERNESS_TASKS_COMPLETED);
         }
+        else if (masterId == MORTIMER_MASTER_ID)
+        {
+            streak = client.getVarpValue(VarPlayerID.SLAYER_MORTIMER_TASKS_COMPLETED);
+        }
+        else
+        {
+            streak = client.getVarbitValue(VarbitID.SLAYER_TASKS_COMPLETED);
+        }
+
+        String taskName = null;
+        String taskLocation = null;
+        if (remaining > 0)
+        {
+            // Resolve directly from OSRS DBTables so task names stay accurate even when
+            // RuneLite's built-in Slayer plugin is disabled (which leaves SlayerConfig stale).
+            if (targetId > 0)
+            {
+                taskName = resolveTaskName(client, targetId);
+            }
+            else if (configManager != null)
+            {
+                taskName = configManager.getRSProfileConfiguration(SlayerConfig.GROUP_NAME, SlayerConfig.TASK_NAME_KEY);
+            }
+
+            if (areaId > 0)
+            {
+                taskLocation = resolveTaskLocation(client, areaId);
+            }
+        }
+
+        Integer cfgInitial = configManager != null
+            ? parseInteger(configManager.getRSProfileConfiguration(SlayerConfig.GROUP_NAME, SlayerConfig.INIT_AMOUNT_KEY))
+            : null;
+        Integer cfgPoints = configManager != null
+            ? parseInteger(configManager.getRSProfileConfiguration(SlayerConfig.GROUP_NAME, SlayerConfig.POINTS_KEY))
+            : null;
+        Integer cfgStreak = configManager != null
+            ? parseInteger(configManager.getRSProfileConfiguration(SlayerConfig.GROUP_NAME, SlayerConfig.STREAK_KEY))
+            : null;
 
         return ExportProtocol.SlayerTaskState.builder()
             .taskName(taskName != null && !taskName.isBlank() ? taskName : null)
@@ -118,8 +159,76 @@ public class ActivitiesExporter
             .remainingCount(Math.max(0, remaining))
             .initialAmount(original > 0 ? original : (cfgInitial != null ? Math.max(0, cfgInitial) : 0))
             .points(points > 0 ? points : (cfgPoints != null ? Math.max(0, cfgPoints) : 0))
-            .streak(streak > 0 ? streak : (cfgStreak != null ? Math.max(0, cfgStreak) : 0))
+            .streak(streak > 0 ? streak : (masterId != KRYSTILIA_MASTER_ID && masterId != MORTIMER_MASTER_ID && cfgStreak != null ? Math.max(0, cfgStreak) : 0))
             .build();
+    }
+
+    private static String resolveTaskName(Client client, int targetId)
+    {
+        int taskDbRow;
+        if (targetId == BOSS_TASK_ID)
+        {
+            int bossId = client.getVarbitValue(VarbitID.SLAYER_TARGET_BOSSID);
+            List<Integer> bossRows = client.getDBRowsByValue(
+                DBTableID.SlayerTaskSublist.ID,
+                DBTableID.SlayerTaskSublist.COL_TASK_SUBTABLE_ID,
+                0,
+                bossId
+            );
+            if (bossRows == null || bossRows.isEmpty())
+            {
+                return null;
+            }
+            Object[] taskRef = client.getDBTableField(bossRows.get(0), DBTableID.SlayerTaskSublist.COL_TASK, 0);
+            if (taskRef == null || taskRef.length == 0 || !(taskRef[0] instanceof Integer))
+            {
+                return null;
+            }
+            taskDbRow = (Integer) taskRef[0];
+        }
+        else
+        {
+            List<Integer> taskRows = client.getDBRowsByValue(
+                DBTableID.SlayerTask.ID,
+                DBTableID.SlayerTask.COL_ID,
+                0,
+                targetId
+            );
+            if (taskRows == null || taskRows.isEmpty())
+            {
+                return null;
+            }
+            taskDbRow = taskRows.get(0);
+        }
+
+        Object[] nameField = client.getDBTableField(taskDbRow, DBTableID.SlayerTask.COL_NAME_UPPERCASE, 0);
+        if (nameField == null || nameField.length == 0 || !(nameField[0] instanceof String))
+        {
+            return null;
+        }
+        String name = ((String) nameField[0]).trim();
+        return name.isEmpty() ? null : name;
+    }
+
+    private static String resolveTaskLocation(Client client, int areaId)
+    {
+        List<Integer> areaRows = client.getDBRowsByValue(
+            DBTableID.SlayerArea.ID,
+            DBTableID.SlayerArea.COL_AREA_ID,
+            0,
+            areaId
+        );
+        if (areaRows == null || areaRows.isEmpty())
+        {
+            return null;
+        }
+        Object[] areaField = client.getDBTableField(areaRows.get(0), DBTableID.SlayerArea.COL_AREA_NAME_IN_HELPER, 0);
+        if (areaField == null || areaField.length == 0 || !(areaField[0] instanceof String))
+        {
+            return null;
+        }
+        String location = ((String) areaField[0]).trim();
+        return location.isEmpty() ? null : location;
     }
 
     private static List<ExportProtocol.BirdHouseEntry> readBirdHouses(

@@ -105,7 +105,7 @@ public class ProgressionExporter
         return snapshot;
     }
 
-    private static List<ExportProtocol.DiaryRegionProgress> readAllDiaries(Client client)
+    static List<ExportProtocol.DiaryRegionProgress> readAllDiaries(Client client)
     {
         List<ExportProtocol.DiaryRegionProgress> list = new ArrayList<>(12);
         list.add(diary(client, "Ardougne",
@@ -133,11 +133,12 @@ public class ProgressionExporter
             VarbitID.KANDARIN_DIARY_MEDIUM_COMPLETE,
             VarbitID.KANDARIN_DIARY_HARD_COMPLETE,
             VarbitID.KANDARIN_DIARY_ELITE_COMPLETE));
+        // Karamja Easy/Med/Hard use legacy varbits: 0 = not started, 1 = in progress, 2 = complete.
         list.add(ExportProtocol.DiaryRegionProgress.builder()
             .region("Karamja")
-            .easy(client.getVarbitValue(VarbitID.ATJUN_EASY_DONE) > 0)
-            .medium(client.getVarbitValue(VarbitID.ATJUN_MED_DONE) > 0)
-            .hard(client.getVarbitValue(VarbitID.ATJUN_HARD_DONE) > 0)
+            .easy(client.getVarbitValue(VarbitID.ATJUN_EASY_DONE) >= 2)
+            .medium(client.getVarbitValue(VarbitID.ATJUN_MED_DONE) >= 2)
+            .hard(client.getVarbitValue(VarbitID.ATJUN_HARD_DONE) >= 2)
             .elite(client.getVarbitValue(VarbitID.KARAMJA_DIARY_ELITE_COMPLETE) > 0)
             .build());
         list.add(diary(client, "Kourend & Kebos",
