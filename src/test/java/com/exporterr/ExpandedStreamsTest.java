@@ -356,6 +356,42 @@ public class ExpandedStreamsTest
         Assert.assertTrue(done.isElite());
     }
 
+    @Test
+    public void testPvpArenaPointsExportAndFileRoundTrip() throws Exception
+    {
+        Map<Integer, Integer> varps = new HashMap<>();
+        Map<Integer, Integer> varbits = new HashMap<>();
+        Client client = stubSlayerClient(varps, varbits);
+
+        varbits.put(VarbitID.PVPA_POINTS_CURRENCY, 240);
+        varbits.put(VarbitID.PVPA_RANK_POINTS, 1512);
+
+        ExportProtocol.PvpArenaState state = ActivitiesExporter.readPvpArena(client);
+        Assert.assertEquals(240, state.getRewardPoints());
+        Assert.assertEquals(1512, state.getRankPoints());
+
+        ActivitiesExporter exporter = new ActivitiesExporter();
+        ExportProtocol.ActivitiesSnapshot first = exporter.captureIfChanged(client, null, "rsprofile.abc", "Main", 3000L, false);
+        Assert.assertNotNull(first);
+        Assert.assertEquals(240, first.getPvpArena().getRewardPoints());
+        Assert.assertNull(exporter.captureIfChanged(client, null, "rsprofile.abc", "Main", 3100L, false));
+
+        varbits.put(VarbitID.PVPA_POINTS_CURRENCY, 252);
+        ExportProtocol.ActivitiesSnapshot updated = exporter.captureIfChanged(client, null, "rsprofile.abc", "Main", 3200L, false);
+        Assert.assertNotNull(updated);
+        Assert.assertEquals(252, updated.getPvpArena().getRewardPoints());
+
+        Path tmp = Files.createTempDirectory("exporterr-pvp-arena");
+        ExportFileWriter writer = new ExportFileWriter(Filepath.Unchecked.getRooted(tmp), RuneLiteAPI.GSON);
+        writer.ensureDirectories();
+        writer.writeActivities("rsprofile.abc", updated);
+
+        ExportProtocol.ActivitiesSnapshot loaded = writer.readActivities("rsprofile.abc").orElseThrow();
+        Assert.assertNotNull(loaded.getPvpArena());
+        Assert.assertEquals(252, loaded.getPvpArena().getRewardPoints());
+        Assert.assertEquals(1512, loaded.getPvpArena().getRankPoints());
+    }
+
     private static Client stubSlayerClient(Map<Integer, Integer> varps, Map<Integer, Integer> varbits)
     {
         return (Client) Proxy.newProxyInstance(

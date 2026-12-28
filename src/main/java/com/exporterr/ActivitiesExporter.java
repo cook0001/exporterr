@@ -63,10 +63,14 @@ public class ActivitiesExporter
         ExportProtocol.SlayerTaskState slayer = readSlayer(client, configManager);
         List<ExportProtocol.BirdHouseEntry> birdHouses = readBirdHouses(client, configManager, nowMs);
         List<ExportProtocol.FarmingPatchEntry> farmingPatches = readFarmingPatches(configManager);
-        boolean autoweed = "1".equals(configManager.getRSProfileConfiguration(TIMETRACKING_GROUP, "autoweed"));
-        Integer farmTickOffset = parseInteger(configManager.getRSProfileConfiguration(TIMETRACKING_GROUP, "farmTickOffset"));
+        boolean autoweed = configManager != null
+            && "1".equals(configManager.getRSProfileConfiguration(TIMETRACKING_GROUP, "autoweed"));
+        Integer farmTickOffset = configManager != null
+            ? parseInteger(configManager.getRSProfileConfiguration(TIMETRACKING_GROUP, "farmTickOffset"))
+            : null;
         ExportProtocol.KingdomState kingdom = readKingdom(client, configManager, accountKey, nowMs);
         ExportProtocol.TearsOfGuthixState tog = readTearsOfGuthix(client);
+        ExportProtocol.PvpArenaState pvpArena = readPvpArena(client);
 
         ExportProtocol.ActivitiesSnapshot snapshot = ExportProtocol.ActivitiesSnapshot.builder()
             .schemaVersion(ExportProtocol.SCHEMA_VERSION)
@@ -80,6 +84,7 @@ public class ActivitiesExporter
             .farmingPatches(farmingPatches)
             .kingdom(kingdom)
             .tearsOfGuthix(tog)
+            .pvpArena(pvpArena)
             .build();
 
         String fingerprint = buildFingerprint(snapshot);
@@ -247,7 +252,9 @@ public class ActivitiesExporter
             int rawValue = -1;
             long lastUpdatedMs = 0L;
 
-            String persisted = configManager.getRSProfileConfiguration(TIMETRACKING_GROUP, "birdhouse." + varpId);
+            String persisted = configManager != null
+                ? configManager.getRSProfileConfiguration(TIMETRACKING_GROUP, "birdhouse." + varpId)
+                : null;
             if (persisted != null && persisted.contains(":"))
             {
                 String[] parts = persisted.split(":");
@@ -334,6 +341,10 @@ public class ActivitiesExporter
     private static List<ExportProtocol.FarmingPatchEntry> readFarmingPatches(ConfigManager configManager)
     {
         List<ExportProtocol.FarmingPatchEntry> patches = new ArrayList<>();
+        if (configManager == null)
+        {
+            return patches;
+        }
         String rsProfileKey = configManager.getRSProfileKey();
         if (rsProfileKey == null || !rsProfileKey.startsWith("rsprofile"))
         {
@@ -396,8 +407,12 @@ public class ActivitiesExporter
         int liveCoffer = client.getVarbitValue(VarbitID.MISC_COFFERS);
         int liveApproval = client.getVarbitValue(VarbitID.MISC_APPROVAL);
 
-        Integer cfgCoffer = parseInteger(configManager.getRSProfileConfiguration(KingdomConfig.CONFIG_GROUP_NAME, "coffer"));
-        Integer cfgApproval = parseInteger(configManager.getRSProfileConfiguration(KingdomConfig.CONFIG_GROUP_NAME, "approval"));
+        Integer cfgCoffer = configManager != null
+            ? parseInteger(configManager.getRSProfileConfiguration(KingdomConfig.CONFIG_GROUP_NAME, "coffer"))
+            : null;
+        Integer cfgApproval = configManager != null
+            ? parseInteger(configManager.getRSProfileConfiguration(KingdomConfig.CONFIG_GROUP_NAME, "approval"))
+            : null;
 
         ExportProtocol.KingdomState prev = lastKingdomByAccount.get(accountKey);
 
@@ -454,6 +469,16 @@ public class ActivitiesExporter
             .build();
     }
 
+    static ExportProtocol.PvpArenaState readPvpArena(Client client)
+    {
+        int rewardPoints = Math.max(0, client.getVarbitValue(VarbitID.PVPA_POINTS_CURRENCY));
+        int rankPoints = Math.max(0, client.getVarbitValue(VarbitID.PVPA_RANK_POINTS));
+        return ExportProtocol.PvpArenaState.builder()
+            .rewardPoints(rewardPoints)
+            .rankPoints(rankPoints)
+            .build();
+    }
+
     private static String buildFingerprint(ExportProtocol.ActivitiesSnapshot s)
     {
         return Objects.toString(s.getSlayer())
@@ -462,7 +487,8 @@ public class ActivitiesExporter
             + "|" + s.getFarmTickOffset()
             + "|" + Objects.toString(s.getFarmingPatches())
             + "|" + Objects.toString(s.getKingdom())
-            + "|" + Objects.toString(s.getTearsOfGuthix());
+            + "|" + Objects.toString(s.getTearsOfGuthix())
+            + "|" + Objects.toString(s.getPvpArena());
     }
 
     private static Integer parseInteger(String raw)

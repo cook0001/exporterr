@@ -440,6 +440,16 @@ public final class ExportProtocol
     @Builder
     @NoArgsConstructor
     @AllArgsConstructor
+    public static class PvpArenaState
+    {
+        private int rewardPoints;
+        private int rankPoints;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
     public static class ActivitiesSnapshot
     {
         private int schemaVersion;
@@ -453,6 +463,7 @@ public final class ExportProtocol
         private List<FarmingPatchEntry> farmingPatches;
         private KingdomState kingdom;
         private TearsOfGuthixState tearsOfGuthix;
+        private PvpArenaState pvpArena;
     }
 
     @Data

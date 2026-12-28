@@ -834,8 +834,31 @@ public class ExporterrPlugin extends Plugin
 
         if (config.exportActivities() && isActivityVar(varpId, varbitId))
         {
-            activitiesDirty = true;
+            if (isPvpArenaVar(varpId, varbitId) && !loginSyncInProgress && client.getGameState() == GameState.LOGGED_IN)
+            {
+                String accountKey = resolveAccountKey();
+                if (accountKey != null && restoredAccounts.contains(accountKey))
+                {
+                    activitiesDirty = false;
+                    exportActivities(accountKey, resolveRsn(), System.currentTimeMillis(), false);
+                }
+                else
+                {
+                    activitiesDirty = true;
+                }
+            }
+            else
+            {
+                activitiesDirty = true;
+            }
         }
+    }
+
+    private static boolean isPvpArenaVar(int varpId, int varbitId)
+    {
+        return varpId == VarPlayerID.PVPRANK
+            || varbitId == VarbitID.PVPA_POINTS_CURRENCY
+            || varbitId == VarbitID.PVPA_RANK_POINTS;
     }
 
     private static boolean isActivityVar(int varpId, int varbitId)
@@ -857,7 +880,8 @@ public class ExporterrPlugin extends Plugin
             || varbitId == VarbitID.SLAYER_MODIFIER_ID
             || varbitId == VarbitID.MISC_COFFERS
             || varbitId == VarbitID.MISC_APPROVAL
-            || varbitId == VarbitID.TOG_COUNTDOWN;
+            || varbitId == VarbitID.TOG_COUNTDOWN
+            || isPvpArenaVar(varpId, varbitId);
     }
 
     @Subscribe
